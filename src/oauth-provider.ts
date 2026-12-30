@@ -27,6 +27,21 @@ const AUTHORIZATION_CODE_TTL_SECONDS = 5 * 60;
 const PENDING_REQUEST_TTL_SECONDS = 10 * 60;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const SUPPORTED_SCOPES = new Set(["mcp"]);
+const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "file:", "blob:"]);
+
+function formActionSource(redirectUri: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    return null;
+  }
+  if (UNSAFE_REDIRECT_SCHEMES.has(url.protocol)) return null;
+  if (url.protocol === "http:" || url.protocol === "https:") {
+    return /^https?:\/\/([a-z0-9.-]+|\[[0-9a-f:]+\])(:\d+)?$/.test(url.origin) ? url.origin : null;
+  }
+  return url.origin === "null" ? url.protocol : null;
+}
 
 type PendingRequest = {
   clientId: string;
@@ -283,8 +298,15 @@ export class TaskMcpOAuthProvider implements OAuthServerProvider {
     }
     const client = await this.clientsStore.getClient(pending.clientId);
     const clientName = client?.client_name || "an AI agent";
+    const redirectSource = formActionSource(pending.redirectUri);
+    const formAction = redirectSource && redirectSource !== this.approvalUrl.origin
+      ? `'self' ${redirectSource}`
+      : "'self'";
     res.set("Cache-Control", "no-store");
-    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    res.set(
+      "Content-Security-Policy",
+      `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+    );
     res.send(this.page("Allow task access?", `
       <p><strong>${escapeHtml(clientName)}</strong> wants to manage tasks through this MCP server.</p>
       <p class="muted">It will receive an OAuth token for <code>${escapeHtml(this.resource.origin)}</code>. Your task API token stays on this server.</p>
